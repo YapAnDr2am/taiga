@@ -8,13 +8,19 @@ jobs:
       - name: raylib
         run: |
           git clone --depth 1 --branch 5.5 https://github.com/raysan5/raylib.git
-          make -C raylib/src PLATFORM=PLATFORM_ANDROID ANDROID_NDK=$ANDROID_NDK_LATEST_HOME ANDROID_ARCH=arm64 ANDROID_API_VERSION=29
+          TC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          GLUE=$ANDROID_NDK_LATEST_HOME/sources/android/native_app_glue
+          mkdir obj
+          for f in raylib/src/{rcore,rshapes,rtextures,rtext,rmodels,utils}.c $GLUE/android_native_app_glue.c; do
+            $TC/aarch64-linux-android29-clang -c $f -o obj/$(basename $f .c).o -O2 -fPIC -std=gnu99 \
+              -DPLATFORM_ANDROID -DGRAPHICS_API_OPENGL_ES2 -Iraylib/src -I$GLUE
+          done
       - name: APK
         run: |
           CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
           mkdir -p out/lib/arm64-v8a
-          $CXX -std=c++17 -O2 -shared -fPIC -Iraylib/src src/main.cpp raylib/src/libraylib.a -o out/lib/arm64-v8a/libmain.so \
+          $CXX -std=c++17 -O2 -shared -fPIC -Iraylib/src src/main.cpp obj/*.o -o out/lib/arm64-v8a/libmain.so \
             -u ANativeActivity_onCreate -static-libstdc++ -Wl,-z,max-page-size=16384 -llog -landroid -lEGL -lGLESv2 -lOpenSLES -lm -ldl
           $BT/aapt package -f -M AndroidManifest.xml -I $ANDROID_HOME/platforms/android-34/android.jar -F out/raw.apk
           (cd out && $BT/aapt add raw.apk lib/arm64-v8a/libmain.so)
