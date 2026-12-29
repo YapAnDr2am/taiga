@@ -15,6 +15,10 @@ jobs:
             $TC/aarch64-linux-android29-clang -c $f -o obj/$(basename $f .c).o -O2 -fPIC -std=gnu99 \
               -DPLATFORM_ANDROID -DGRAPHICS_API_OPENGL_ES2 -Iraylib/src -I$GLUE
           done
+      - uses: actions/cache@v4
+        with:
+          path: debug.jks
+          key: debug-key-v1
       - name: APK
         run: |
           CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++
@@ -22,10 +26,12 @@ jobs:
           mkdir -p out/lib/arm64-v8a
           $CXX -std=c++17 -O2 -shared -fPIC -Iraylib/src src/main.cpp obj/*.o -o out/lib/arm64-v8a/libmain.so \
             -u ANativeActivity_onCreate -static-libstdc++ -Wl,-z,max-page-size=16384 -llog -landroid -lEGL -lGLESv2 -lOpenSLES -lm -ldl
-          $BT/aapt package -f -M AndroidManifest.xml -I $ANDROID_HOME/platforms/android-34/android.jar -F out/raw.apk
+          sudo apt-get install -y fonts-dejavu-core
+          mkdir -p assets && cp /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf assets/font.ttf
+          $BT/aapt package -f -S res -A assets -M AndroidManifest.xml -I $ANDROID_HOME/platforms/android-34/android.jar -F out/raw.apk
           (cd out && $BT/aapt add raw.apk lib/arm64-v8a/libmain.so)
           $BT/zipalign -f 4 out/raw.apk out/taiga.apk
-          keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias d -keyalg RSA -validity 10000 -dname CN=Debug
+          [ -f debug.jks ] || keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias d -keyalg RSA -validity 10000 -dname CN=Debug
           $BT/apksigner sign --ks debug.jks --ks-pass pass:android out/taiga.apk
       - uses: actions/upload-artifact@v4
         with:

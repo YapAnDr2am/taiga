@@ -13,10 +13,10 @@
 
 static const char* SCENE_VS=HEAD R"(
 attribute vec3 vertexPosition;attribute vec3 vertexNormal;
-uniform mat4 mvp,matModel;varying vec3 P,N;
-void main(){P=vec3(matModel*vec4(vertexPosition,1.));N=mat3(matModel[0].xyz,matModel[1].xyz,matModel[2].xyz)*vertexNormal;gl_Position=mvp*vec4(vertexPosition,1.);})";
+uniform mat4 mvp,matModel;uniform float kind,time;varying vec3 P,N;
+void main(){P=vec3(matModel*vec4(vertexPosition,1.));N=mat3(matModel[0].xyz,matModel[1].xyz,matModel[2].xyz)*vertexNormal;vec3 q=vertexPosition;if((kind>1.5&&kind<2.5)||kind<.5&&P.y>.5){float w=sin(time*1.7+P.x+P.z)*.025*max(q.y,0.);q.x+=w;q.z+=w*.6;}gl_Position=mvp*vec4(q,1.);})";
 static const char* SCENE_FS=HEAD NOISE R"(
-varying vec3 P,N;uniform vec3 viewPos,sunDir,sunCol,ambCol,fires[3];uniform vec4 colDiffuse;uniform float kind;
+varying vec3 P,N;uniform vec3 viewPos,sunDir,sunCol,ambCol,fires[3];uniform vec4 colDiffuse;uniform float kind;uniform sampler2D texture0;uniform vec2 player;
 vec3 pbr(vec3 n,vec3 v,vec3 l,vec3 albedo,float rough,vec3 light){
   vec3 h=normalize(v+l);float nl=max(dot(n,l),0.),nv=max(dot(n,v),.001),nh=max(dot(n,h),0.),vh=max(dot(v,h),0.);
   float a=rough*rough,d=a*a/(3.1416*pow(nh*nh*(a*a-1.)+1.,2.)),k=a*.5;
@@ -30,7 +30,12 @@ void main(){
   vec3 bump=vec3(fbm(P*s+vec3(.3,0,0)),fbm(P*s+vec3(0,.3,0)),fbm(P*s+vec3(0,0,.3)))-t;
   n=normalize(n-bump*(kind<.5?.5:1.5));
   vec3 albedo=colDiffuse.rgb*colDiffuse.rgb*(.7+.6*t);
-  vec3 c=albedo*ambCol*(.6+.4*n.y)+pbr(n,v,sunDir,albedo,rough,sunCol);
+  float sh=texture2D(texture0,P.xz/32.).r*(1.-smoothstep(.1,1.4,P.y));
+  sh=max(sh,(1.-smoothstep(.08,.35,length(P.xz-player)))*.6*step(P.y,.02));
+  vec3 c=albedo*ambCol*(.6+.4*n.y)*(1.-.35*sh)+pbr(n,v,sunDir,albedo,rough,sunCol*(1.-.85*sh));
+  float rim=pow(1.-max(dot(n,v),0.),3.);c+=ambCol*rim*.35;
+  if(kind<.5)c+=sunCol*step(.985,hash(floor(P*90.)+floor(v*6.)))*.7*(1.-sh);
+  if(kind>3.5&&kind<4.5)c=mix(c,ambCol*1.8,rim*.8);
   for(int i=0;i<3;i++){vec3 d=fires[i]-P;float r2=dot(d,d);c+=pbr(n,v,normalize(d),albedo,rough,vec3(5.,2.2,.6)/(1.+r2*.6));}
   if(kind>4.5&&kind<5.5)c=colDiffuse.rgb*(1.+t);
   gl_FragColor=vec4(sqrt(clamp(c,0.,1.)),clamp(dist/30.,0.,1.));})";
@@ -61,6 +66,12 @@ void main(){
     float d=.11*exp(-max(p.y,0.)*1.1)*smoothstep(.25,.8,fbm(p*.45+vec3(time*.25,0.,time*.1)));
     vec3 f=fire-p;float a=exp(-d*stp);
     fog+=T*(1.-a)*(fogCol+vec3(2.5,1.,.25)/(1.+dot(f,f)));T*=a;}
+  if(s.a>.99){
+    float h=max(ray.y,0.),cl=smoothstep(.45,.8,fbm(vec3(ray.xz/(h+.25)*2.+time*.04,0.)));
+    c=mix(fogCol,fogCol*vec3(.45,.6,.95),smoothstep(0.,.6,h));c=mix(c,fogCol*1.35,cl*.7);
+    float night=step(fogCol.r,.1);
+    c+=night*step(.996,hash(floor(ray*220.)))*(1.-cl)*.8;
+    c+=vec3(1.,.85,.6)*pow(max(dot(ray,normalize(vec3(.5,.35,.3))),0.),300.)*(1.-night);}
   c=c*T+fog;
   vec3 glow=vec3(0.);
   for(int i=0;i<16;i++){float a=float(i)*2.4,r=2.+float(i)*1.4;vec3 b=texture2D(texture0,uv+vec2(cos(a),sin(a))*r*px).rgb;
@@ -69,7 +80,7 @@ void main(){
   c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
   float l=dot(c,vec3(.299,.587,.114));c=mix(vec3(l),c,1.1-cold*.6);
   c*=mix(vec3(.9,.97,1.1),vec3(1.08,1.,.92),smoothstep(.1,.7,l));
-  c*=1.-.28*dot(q,q)*.7;
+  c*=1.-.28*dot(q,q)*.7;c+=(hash(vec3(uv*777.,time))-.5)*.02;
   gl_FragColor=vec4(sqrt(clamp(c,0.,1.)),1.);})";
 
 struct Builder{
@@ -97,13 +108,31 @@ static float ground(float x,float z){return .09f*(sinf(x*1.7f+sinf(z*.9f))*sinf(
 
 struct Gfx{
   Shader sc,pt,post;Material mat,pmat;Mesh land,trunk[3],leaf[3],cap[3],rock,parts;RenderTexture2D rt{};
-  float yaw=0,pit=0;
+  float yaw=0,pit=0,step_=0;Texture2D shadow{};std::vector<unsigned char> sm;int key=-1;
+  void bakeShadows(const Game&g){
+    int sum=0;for(int i=0;i<W*H;i++)sum+=g.map[i]*(i+1);
+    if(sum==key)return;key=sum;std::fill(sm.begin(),sm.end(),0);
+    auto stamp=[&](float x,float z,float r,float a){
+      for(int j=(int)((z-r)*8);j<=(int)((z+r)*8);j++)for(int i=(int)((x-r)*8);i<=(int)((x+r)*8);i++){
+        if(i<0||j<0||i>=256||j>=256)continue;
+        float d=std::hypot((i+.5f)/8-x,(j+.5f)/8-z)/r;if(d>=1)continue;
+        unsigned char v=(unsigned char)(255*a*std::min(1.f,(1-d)*2.5f));sm[j*256+i]=std::max(sm[j*256+i],v);}};
+    for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+      int t=g.get(x,y);float cx=x+.5f,cz=y+.5f;
+      if(t==TREE){stamp(cx,cz,.6f,.75f);for(int k=1;k<8;k++){float h=k*.28f;stamp(cx-h*.7f,cz-h*.42f,.55f*(1-k/9.f),.8f);}}
+      else if(t==ROCK||t==BUSH){stamp(cx-.15f,cz-.09f,.45f,.8f);}
+    }
+    UpdateTexture(shadow,sm.data());
+  }
   void set(Shader s,const char*name,const void*val,int type){SetShaderValue(s,GetShaderLocation(s,name),val,type);}
   void v3(Shader s,const char*name,Vector3 v){set(s,name,&v,SHADER_UNIFORM_VEC3);}
   void f1(Shader s,const char*name,float v){set(s,name,&v,SHADER_UNIFORM_FLOAT);}
   void init(){
     sc=LoadShaderFromMemory(SCENE_VS,SCENE_FS);pt=LoadShaderFromMemory(PART_VS,PART_FS);post=LoadShaderFromMemory(nullptr,POST_FS);
     mat=LoadMaterialDefault();mat.shader=sc;pmat=LoadMaterialDefault();pmat.shader=pt;
+    sm.assign(256*256,0);Image img={sm.data(),256,256,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
+    shadow=LoadTextureFromImage(img);SetTextureFilter(shadow,TEXTURE_FILTER_BILINEAR);
+    mat.maps[MATERIAL_MAP_DIFFUSE].texture=shadow;
     Builder g;
     for(int i=0;i<64;i++)for(int j=0;j<64;j++){
       auto p=[](int a,int b){float x=a*.75f-8,z=b*.75f-8;return Vector3{x,ground(x,z),z};};
@@ -133,7 +162,8 @@ struct Gfx{
   void render(const Game&g,Camera3D cam,float pitch,float dt){
     int w=GetScreenWidth(),h=GetScreenHeight(),rw=w*6/10,rh=h*6/10; // 60% разрешения ради FPS
     if(rt.texture.width!=rw){if(rt.id)UnloadRenderTexture(rt);rt=LoadRenderTexture(rw,rh);SetTextureWrap(rt.texture,TEXTURE_WRAP_CLAMP);SetTextureFilter(rt.texture,TEXTURE_FILTER_BILINEAR);}
-    bool night=g.night();float time=GetTime();
+    bool night=g.night();float time=GetTime();bakeShadows(g);
+    f1(sc,"time",time);Vector2 pl={g.px,g.py};set(sc,"player",&pl,SHADER_UNIFORM_VEC2);
     Vector3 fire[3]={{0,-99,0},{0,-99,0},{0,-99,0}};float best=1e9f;Vector3 nearest={0,-99,0};int nf=0;
     for(auto&f:g.fires){
       Vector3 p={f.x+.5f,.5f+sinf(time*13)*.04f,f.y+.5f};if(nf<3)fire[nf++]=p;
@@ -170,6 +200,17 @@ struct Gfx{
       for(float i:{-.07f,.07f})draw(rock,5,{255,210,40,255},{x+f.x*.56f+r.x*i,.54f,z+f.z*.56f+r.z*i},{.025f,.025f,.025f});
     }
     Vector3 right={-sinf(g.a),0,cosf(g.a)};
+    // ноги игрока
+    if(!g.sleep){
+      float rot=PI/2-g.a;
+      for(int i:{-1,1}){
+        float sw=sinf(step_)*.09f*i;
+        auto at=[&](float fw,float y){return Vector3{g.px+look.x*fw+right.x*.085f*i,y,g.py+look.z*fw+right.z*.085f*i};};
+        draw(rock,6,{52,60,82,255},at(.02f+sw*.4f,.3f),{.055f,.14f,.065f},rot);
+        draw(rock,6,{44,50,70,255},at(.08f+sw*.8f,.16f),{.048f,.13f,.055f},rot);
+        draw(rock,6,{92,60,36,255},at(.15f+sw,.045f+std::max(0.f,sw)*.3f),{.062f,.045f,.11f},rot);
+      }
+    }
     v3(pt,"viewPos",cam.position);v3(pt,"right",right);f1(pt,"time",time);f1(pt,"bright",night?.35f:1.f);
     f1(pt,"spark",0);DrawMesh(parts,pmat,MatrixIdentity());
     f1(pt,"spark",1);Mesh sparks=parts;sparks.vertexCount=240;sparks.triangleCount=80;
