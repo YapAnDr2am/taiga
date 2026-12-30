@@ -1,94 +1,234 @@
 #include "raylib.h"
 #include "gfx.h"
+#include "audio.h"
 #include <ctime>
+#include <cstdio>
+struct Settings {
+  int ver=4,vol=2,blur=1,quality=1,fps=60,showFps=0,bob=1,sens=2,size=1,alpha=1;
+  // кнопки: x от правого края, y от низа; последняя — джойстик (x от левого края)
+  float pos[7][2]={{13,16},{13,39},{34,36},{34,13},{13,62},{32,59},{24,24}};
+};
+static const char* PATH="/data/data/com.taiga.game/files/settings.bin";
+static Settings cfg;
+static const char* SAVE="/data/data/com.taiga.game/files/game.sav";
+static void load(){FILE*f=fopen(PATH,"rb");if(!f)return;Settings s;if(fread(&s,sizeof s,1,f)==1&&s.ver==cfg.ver)cfg=s;fclose(f);}
+static void save(){FILE*f=fopen(PATH,"wb");if(!f)return;fwrite(&cfg,sizeof cfg,1,f);fclose(f);}
+static Font font;static float u=10;
+static void text(const char*s,float x,float y,float size,Color c=WHITE,bool center=false){
+  if(center)x-=MeasureTextEx(font,s,size,0).x/2;
+  DrawTextEx(font,s,{x+size*.07f,y+size*.07f},size,0,Fade(BLACK,.7f*c.a/255));DrawTextEx(font,s,{x,y},size,0,c);
+}
+// деревянная доска с инеем
+static void plank(Rectangle r,float al,bool hot=false){
+  DrawRectangleRounded({r.x,r.y+u,r.width,r.height},.3f,8,Fade(BLACK,.35f*al));
+  DrawRectangleRounded(r,.3f,8,Fade(hot?Color{168,104,48,255}:Color{92,62,42,255},al));
+  for(int i=1;i<3;i++)DrawLineEx({r.x+u,r.y+r.height*i/3},{r.x+r.width-u,r.y+r.height*i/3},u*.25f,Fade({60,38,24,255},al*.8f));
+  DrawRectangleRounded({r.x+u*.6f,r.y-u*.3f,r.width-u*1.2f,u*1.2f},1,6,Fade({232,242,250,255},al));
+  for(float k:{.2f,.55f,.8f})DrawTriangle({r.x+r.width*k-u*.5f,r.y+u*.5f},{r.x+r.width*k,r.y+u*2.2f},{r.x+r.width*k+u*.5f,r.y+u*.5f},Fade({200,226,245,255},al));
+}
+static void button(Vector2 c,float r,const char*label,int icon,float al,bool busy){
+  DrawPoly(c,8,r*1.08f,22.5f,Fade({200,226,245,255},al*.8f));
+  DrawPoly(c,8,r,22.5f,Fade(busy?Color{40,30,24,255}:Color{92,62,42,255},al));
+  Color w=Fade(RAYWHITE,std::min(1.f,al+.3f));Vector2 m={c.x,c.y-r*.22f};float k=r*.35f;
+  if(icon==0){DrawLineEx({m.x-k,m.y+k},{m.x+k*.6f,m.y-k*.6f},k*.25f,w);DrawCircleSector({m.x+k*.5f,m.y-k*.5f},k*.65f,-135,45,8,w);}
+  if(icon==1){DrawCircleV({m.x-k*.2f,m.y-k*.2f},k*.65f,w);DrawLineEx(m,{m.x+k,m.y+k},k*.3f,w);DrawCircleV({m.x+k,m.y+k},k*.25f,w);}
+  if(icon==2){DrawCircleV({m.x-k*.5f,m.y+k*.3f},k*.55f,w);DrawCircleV({m.x+k*.5f,m.y+k*.3f},k*.55f,w);DrawCircleV({m.x,m.y-k*.45f},k*.55f,w);}
+  if(icon==3){DrawCircleV({m.x+k*.4f,m.y-k*.3f},k*.6f,w);for(int i=0;i<3;i++)DrawLineEx({m.x-k*1.1f,m.y+i*k*.4f},{m.x-k*.2f,m.y-k*.3f+i*k*.4f},k*.15f,w);}
+  if(icon==4){DrawLineEx({m.x-k,m.y+k},{m.x+k,m.y-k},k*.3f,w);DrawLineEx({m.x-k,m.y-k},{m.x+k,m.y+k},k*.3f,w);DrawRectangle(m.x+k*.4f,m.y-k*1.2f,k*.8f,k*.6f,w);}
+  if(icon==5){DrawCircleV(m,k,w);DrawCircleV({m.x+k*.5f,m.y-k*.35f},k*.85f,Fade({92,62,42,255},1));}
+  text(label,c.x,c.y+r*.3f,r*.34f,w,true);
+}
+enum State { MENU, PLAY, CRAFT, SETTINGS, LAYOUT, MAP };
 int main(){
-  srand(time(nullptr));InitWindow(0,0,"Taiga");SetTargetFPS(60);
+  srand(time(nullptr));InitWindow(0,0,"Стынь");load();SetTargetFPS(cfg.fps);
   int cp[95+256],n=0;for(int c=32;c<127;c++)cp[n++]=c;for(int c=0x400;c<0x500;c++)cp[n++]=c;
-  Font font=LoadFontEx("font.ttf",96,cp,n);SetTextureFilter(font.texture,TEXTURE_FILTER_BILINEAR);
-  Game g;g.reset();Gfx gfx;gfx.init();
-  int state=0;float menuT=0,fade=1;
-  int stickId=-1,lookId=-1,prev[10],np=0;Vector2 last{};float pitch=0,bob=0;
-  Camera3D cam{};cam.up={0,1,0};cam.fovy=60;cam.projection=CAMERA_PERSPECTIVE;
-  while(!WindowShouldClose()){
-    float dt=std::min(GetFrameTime(),.1f),sw=GetScreenWidth(),shh=GetScreenHeight(),u=shh/100;
-    Vector2 home{u*24,shh-u*24};
-    Vector2 btn[5]={{sw-u*12,shh-u*14},{sw-u*30,shh-u*14},{sw-u*12,shh-u*33},{sw-u*30,shh-u*33},{sw-u*12,shh-u*52}};
-    const char* names[5]={"Бить","Есть","Костёр","Копьё","Сон"};
-    if(state!=2){
-      menuT+=dt;bool tap=false;
-      Rectangle play={sw/2-u*24,shh*.68f,u*48,u*14};
-      int c=std::min(GetTouchPointCount(),10);
-      for(int i=0;i<c;i++){int id=GetTouchPointId(i);bool fresh=true;for(int k=0;k<np;k++)if(prev[k]==id)fresh=false;
-        if(fresh&&CheckCollisionPointRec(GetTouchPosition(i),play))tap=true;}
-      np=c;for(int i=0;i<c;i++)prev[i]=GetTouchPointId(i);
-      if(tap&&state==0&&menuT>1.2f){state=1;menuT=0;}
-      fade=state==0?std::max(0.f,1-menuT/1.5f):std::min(1.f,menuT/.8f);
-      if(state==1&&menuT>.9f){state=2;fade=1;g.a=0;}
-      else{
-        if(state==0)g.a=.6f+sinf(GetTime()*.12f)*.8f;
-        cam.position={g.px,.9f,g.py};cam.target={g.px+cosf(g.a),.98f,g.py+sinf(g.a)};
-        gfx.render(g,cam,0,dt);
-        BeginDrawing();gfx.present();
-        DrawRectangleGradientV(0,0,sw,shh,Fade(BLACK,.15f),Fade(BLACK,.65f));
-        auto ease=[&](float d){float t=state==1?1:Clamp((menuT-d)/.8f,0,1);return 1-(1-t)*(1-t)*(1-t);};
-        float a=ease(.2f),b=ease(.6f),cc=ease(1.f);
-        // логотип: ели и луна
-        float lx=sw/2,ly=shh*.22f-(1-a)*u*12;
-        DrawCircle(lx+u*9,ly-u*7,u*5,Fade({255,226,170,255},a));
-        for(int i=-1;i<=1;i++){float x=lx+i*u*8,k=i?0.75f:1.f;
-          for(int j=0;j<3;j++){float y=ly-u*12*k+j*u*5*k,hw=u*(3+j*1.6f)*k;
-            DrawTriangle({x,y},{x-hw,y+u*8*k},{x+hw,y+u*8*k},Fade({36,96,78,255},a));
-            DrawTriangle({x,y},{x-hw*.35f,y+u*2.8f*k},{x+hw*.35f,y+u*2.8f*k},Fade(RAYWHITE,a));}}
-        auto mid=[&](const char*s,float y,float size,Color col,float al){
-          Vector2 m=MeasureTextEx(font,s,size,size*.04f);
-          DrawTextEx(font,s,{sw/2-m.x/2+u*.5f,y+u*.5f},size,size*.04f,Fade(BLACK,al*.6f));
-          DrawTextEx(font,s,{sw/2-m.x/2,y},size,size*.04f,Fade(col,al));};
-        mid("ТРИ ЗИМНИЕ НОЧИ",shh*.36f+(1-b)*u*8,u*11,WHITE,b);
-        mid("Продержитесь до прихода спасателей",shh*.51f+(1-b)*u*8,u*4.2f,{200,222,240,255},b);
-        float pulse=1+.03f*sinf(GetTime()*3);
-        Rectangle r={sw/2-u*24*pulse,play.y+(1-cc)*u*20,u*48*pulse,u*14};
-        DrawRectangleRounded(r,.5f,12,Fade({242,169,59,255},cc*.95f));
-        mid("ИГРАТЬ",r.y+u*3.5f,u*7,{40,26,10,255},cc);
-        DrawRectangle(0,0,sw,shh,Fade(BLACK,fade));
-        EndDrawing();continue;
+  font=LoadFontEx("font.ttf",96,cp,n);SetTextureFilter(font.texture,TEXTURE_FILTER_BILINEAR);
+  Game g;g.reset();bool saved=g.load(SAVE),confirm=false;float autosave=0;Game menu;Gfx gfx;gfx.init();
+  auto makeMenu=[&](){menu=g;menu.animals.clear();menu.px=20.5f;menu.py=20.5f;
+    for(int x=21;x<30;x++)for(int y=19;y<23;y++)menu.map[y*W+x]=GRASS;
+    menu.spawn(WOLF,25,20);menu.spawn(WOLF,27,22);menu.spawn(WOLF,28,19);
+    for(auto&w:menu.animals)w.a=-PI/2;};
+  makeMenu();
+  State state=MENU,back=MENU;int stickId=-1,lookId=-1,dragged=-1,prev[10],np=0;Vector2 last={};float pitch=0,bob=0,stateT=0,fade=1;
+  bool quit=false;Audio audio;audio.init();float stepAt=0,howl=8;
+  Camera3D cam={};cam.up={0,1,0};cam.fovy=60;cam.projection=CAMERA_PERSPECTIVE;
+  const char* names[6]={"Бить","Есть","Лепить","Бросить","Крафт","Сон"};
+  auto go=[&](State s){if(state==PLAY&&saved&&!g.over)g.save(SAVE);confirm=false;state=s;stateT=0;stickId=lookId=dragged=-1;};
+  while(!quit&&!WindowShouldClose()){
+    float dt=std::min(GetFrameTime(),.1f),sw=GetScreenWidth(),sh=GetScreenHeight();u=sh/100;stateT+=dt;fade=std::max(0.f,fade-dt*1.2f);
+    int ids[10],cnt=std::min(GetTouchPointCount(),10);Vector2 pts[10];bool fresh[10];
+    for(int i=0;i<cnt;i++){ids[i]=GetTouchPointId(i);pts[i]=GetTouchPosition(i);fresh[i]=true;for(int k=0;k<np;k++)if(prev[k]==ids[i])fresh[i]=false;}
+    np=cnt;for(int i=0;i<cnt;i++)prev[i]=ids[i];
+    bool tapped=false;Vector2 tap={-1,-1};for(int i=0;i<cnt;i++)if(fresh[i]){tapped=true;tap=pts[i];}
+    auto hit=[&](Rectangle r){if(!tapped||stateT<.25f||!CheckCollisionPointRec(tap,r))return false;tapped=false;return true;};
+    float rad=u*(7.5f+cfg.size*1.6f),al=.35f+cfg.alpha*.22f;
+    Vector2 btn[6];for(int b=0;b<6;b++)btn[b]={sw-u*cfg.pos[b][0],sh-u*cfg.pos[b][1]};
+    Vector2 home={u*cfg.pos[6][0],sh-u*cfg.pos[6][1]},knob=home,gear={sw-u*9,u*9};
+    bool inMenu=state==MENU||(back==MENU&&(state==SETTINGS||state==LAYOUT));
+    float fwd=0,side=0;
+    if(state==PLAY){
+      bool stickOn=false,lookOn=false;
+      for(int i=0;i<cnt;i++){
+        Vector2 p=pts[i];int id=ids[i];
+        if(fresh[i]){
+          bool used=false;
+          if(g.over){if(stateT>.5f){g.reset();makeMenu();go(MENU);fade=1;}used=true;}
+          else if(CheckCollisionPointCircle(p,{sw-u*24,u*9},u*7)){go(MAP);used=true;}
+          else if(CheckCollisionPointCircle(p,gear,u*8)){back=PLAY;go(SETTINGS);used=true;}
+          for(int b=0;b<6&&!used&&state==PLAY;b++)if(CheckCollisionPointCircle(p,btn[b],rad)){
+            used=true;
+            if(b==4)go(CRAFT);else{const Act acts[6]={USE,EAT,MAKESNOW,THROW,USE,SLEEP};g.action(acts[b]);}
+          }
+          if(!used){if(stickId<0&&CheckCollisionPointCircle(p,home,u*22))stickId=id;else{lookId=id;last=p;}}
+        }
+        if(id==stickId){
+          stickOn=true;float dx=p.x-home.x,dy=p.y-home.y,k=std::max(1.f,std::hypot(dx,dy)/(u*14));
+          dx/=k;dy/=k;knob={home.x+dx,home.y+dy};side=dx/(u*14);fwd=-dy/(u*14);
+        }else if(id==lookId){
+          lookOn=true;float s=.0025f+cfg.sens*.0018f;g.a+=(p.x-last.x)*s;pitch=Clamp(pitch-(p.y-last.y)*s*.7f,-1.25f,.8f);last=p;
+        }
       }
+      if(!stickOn)stickId=-1;
+      if(!lookOn)lookId=-1;
+      float ox=g.px,oy=g.py;if(!g.over)g.move(fwd,side,dt);g.update(dt);bob+=std::hypot(g.px-ox,g.py-oy)*4.5f;
+      autosave+=dt;
+      if(g.over){if(saved){remove(SAVE);saved=false;}}
+      else if(!saved||autosave>5){g.save(SAVE);saved=true;autosave=0;}
     }
-    fade=std::max(0.f,fade-dt);
-    float fwd=0,side=0;bool stickOn=false,lookOn=false;Vector2 knob=home;
-    int cnt=std::min(GetTouchPointCount(),10);
-    for(int i=0;i<cnt;i++){
-      int id=GetTouchPointId(i);Vector2 p=GetTouchPosition(i);
-      bool fresh=true;for(int k=0;k<np;k++)if(prev[k]==id)fresh=false;
-      if(fresh){
-        bool hit=false;
-        if(g.over){g.reset();hit=true;}
-        for(int b=0;b<5&&!hit;b++)if(CheckCollisionPointCircle(p,btn[b],u*8)){hit=true;g.action((Act)b);}
-        if(!hit){if(CheckCollisionPointCircle(p,home,u*20))stickId=id;else{lookId=id;last=p;}}
+    { // звук
+      float v=cfg.vol*.33f;bool play=state==PLAY;
+      audio.loop(S_WIND,v*(inMenu?.8f:play?.3f+(g.storm>0?.7f:0):0));
+      audio.loop(S_FIRE,play&&g.nearFire((int)g.px,(int)g.py)?v*.8f:0);
+      if(play){
+        if(bob-stepAt>PI/2){stepAt=bob;audio.play(S_STEP,v*.5f);}
+        for(int i=0;i<5;i++)if(g.sfx&(1<<i))audio.play(i==0?S_STEP:i,v);
+        g.sfx=0;
       }
-      if(id==stickId){
-        stickOn=true;float dx=p.x-home.x,dy=p.y-home.y,k=std::max(1.f,std::hypot(dx,dy)/(u*14));
-        dx/=k;dy/=k;knob={home.x+dx,home.y+dy};side=dx/(u*14);fwd=-dy/(u*14);
-      }else if(id==lookId){
-        lookOn=true;g.a+=(p.x-last.x)*.006f;pitch=std::max(-1.25f,std::min(.8f,pitch-(p.y-last.y)*.004f));last=p;
-      }
+      howl-=dt;if(inMenu&&howl<0){howl=9+rand()%8;audio.play(S_HOWL,v*.6f);}
     }
-    np=cnt;for(int i=0;i<cnt;i++)prev[i]=GetTouchPointId(i);
-    if(!stickOn)stickId=-1;
-    if(!lookOn)lookId=-1;
-    float ox=g.px,oy=g.py;if(!g.over)g.move(fwd,side,dt);g.update(dt);
-    bob+=std::hypot(g.px-ox,g.py-oy)*4.5f;gfx.step_=bob;
-    float eye=(g.sleep?.35f:.75f)+sinf(bob*2)*.035f;
-    cam.position={g.px,eye,g.py};cam.target={g.px+cosf(g.a),eye+tanf(pitch),g.py+sinf(g.a)};
-    gfx.render(g,cam,pitch,dt);
+    View view;view.storm=g.storm>0?1:0;view.blur=cfg.blur;view.quality=cfg.quality;view.menu=inMenu;view.pitch=pitch;view.step=bob;
+    if(inMenu){
+      float a=sinf(GetTime()*.1f)*.25f;menu.a=a;
+      for(auto&w:menu.animals){w.rx=w.x+sinf(GetTime()*.3f+w.y)*.7f;w.ry=w.y;}
+      cam.position={menu.px,.85f,menu.py};cam.target={menu.px+cosf(a),.9f,menu.py+sinf(a)};
+      gfx.render(menu,cam,view,dt);
+    }else{
+      float eye=(g.sleep?.35f:.75f)+(cfg.bob?sinf(bob*2)*.035f:0);
+      cam.position={g.px,eye,g.py};cam.target={g.px+cosf(g.a),eye+tanf(pitch),g.py+sinf(g.a)};
+      gfx.render(g,cam,view,dt);
+    }
     BeginDrawing();gfx.present();
-    auto text=[&](const char*s,float x,float y){DrawTextEx(font,s,{x+2,y+2},u*4,0,BLACK);DrawTextEx(font,s,{x,y},u*4,0,WHITE);};
-    text(TextFormat("Здоровье %.0f  Сытость %.0f  Вода %.0f  Тепло %.0f  Силы %.0f",g.hp,g.food,g.water,g.warm,g.stam),u*8,u*4);
-    text(TextFormat("День %d  Дрова %d  Камни %d  Ягоды %d  Мясо %d",std::min(3,1+(int)(g.time/DAY)),g.wood,g.stone,g.berry,g.meat),u*8,u*10);
-    text(g.msg,u*8,u*16);if(g.over)text("Коснитесь экрана, чтобы начать заново",sw*.25f,shh*.45f);
-    text("+",sw/2-u,shh/2-u*2);
-    DrawCircleV(home,u*16,Fade(BLACK,.25f));DrawCircleLines(home.x,home.y,u*16,Fade(WHITE,.6f));DrawCircleV(knob,u*7,Fade(WHITE,.5f));
-    for(int b=0;b<5;b++){DrawCircleV(btn[b],u*8,Fade(BLACK,b==0&&g.cd>0?.6f:.3f));DrawCircleLines(btn[b].x,btn[b].y,u*8,Fade(WHITE,.6f));text(names[b],btn[b].x-MeasureTextEx(font,names[b],u*4,0).x/2,btn[b].y-u*2);}
-    DrawRectangle(0,0,sw,shh,Fade(BLACK,fade));
+    if(state==MENU){
+      DrawRectangleGradientH(0,0,sw*.7f,sh,Fade({4,10,24,255},.85f),Fade(BLACK,0));
+      auto ease=[&](float d){float t=Clamp((stateT-d)/.8f,0,1);return 1-(1-t)*(1-t)*(1-t);};
+      float a=ease(.1f);
+      // логотип: снежный кристалл
+      Vector2 o={u*20,u*20};float spin=GetTime()*.15f;
+      for(int i=0;i<6;i++){float q=spin+i*PI/3;Vector2 d={cosf(q),sinf(q)},e={o.x+d.x*u*11*a,o.y+d.y*u*11*a},m={o.x+d.x*u*6*a,o.y+d.y*u*6*a};
+        DrawLineEx(o,e,u*.8f,Fade({200,230,255,255},a));
+        for(float s:{-.8f,.8f})DrawLineEx(m,{m.x+cosf(q+s)*u*4*a,m.y+sinf(q+s)*u*4*a},u*.6f,Fade({200,230,255,255},a));}
+      DrawCircleV(o,u*2,Fade({242,169,59,255},a));
+      text("СТЫНЬ",u*36-(1-ease(.4f))*u*30,u*9,u*20,Fade({232,244,255,255},ease(.4f)));
+      text("тайга помнит каждый костёр",u*37,u*29,u*4.2f,Fade({170,200,225,255},ease(.7f)));
+      const char* items[4]={saved?"Продолжить":"Выживать",confirm?"Стереть и начать?":"Новая игра","Настройки","Выход"};
+      for(int i=0;i<4;i++){float e=ease(.8f+i*.15f);Rectangle r={u*10-(1-e)*u*60,u*(39+i*15),u*56,u*12};
+        plank(r,e,i==0);text(items[i],r.x+r.width/2,r.y+u*3.2f,u*5.5f,Fade(WHITE,e),true);
+        if(!hit(r))continue;
+        if(i==0){go(PLAY);fade=1;}
+        if(i==1){
+          if(saved&&!confirm)confirm=true;
+          else{remove(SAVE);saved=false;g.reset();makeMenu();pitch=0;go(PLAY);fade=1;}
+        }
+        if(i==2){back=MENU;go(SETTINGS);}
+        if(i==3)quit=true;
+      }
+    }else if(state==PLAY){
+      text(TextFormat("Здоровье %.0f  Сытость %.0f  Вода %.0f  Тепло %.0f  Силы %.0f",g.hp,g.food,g.water,g.warm,g.stam),u*8,u*4,u*4);
+      float t=std::fmod(g.time,CYCLE);int left=(int)(t<DAYLEN?DAYLEN-t:CYCLE-t);
+      text(TextFormat("День %d из 14  %s %d:%02d%s",std::min(DAYS,1+(int)(g.time/CYCLE)),t<DAYLEN?"до ночи":"до рассвета",left/60,left%60,g.indoors()?"  В доме":""),u*8,u*10,u*4);
+      text(TextFormat("Дрова %d  Камни %d  Шкуры %d  Ягоды %d  Мясо %d  Снежки %d",g.wood,g.stone,g.hide,g.berry,g.meat,g.balls),u*8,u*16,u*3.6f);
+      text(g.msg,u*8,u*22,u*4,{255,214,140,255});
+      { // компас и направление к дому
+        float hx=20.5f,hz=20.5f;
+        for(int i=0;i<W*H;i++)if(g.map[i]==BED){hx=i%W+.5f;hz=i/W+.5f;break;}
+        float cx=sw*.64f,cw=u*24;DrawRectangleRounded({cx-cw,u*14,cw*2,u*7},.5f,8,Fade(BLACK,.35f));
+        auto mark=[&](float ang,const char*s,Color c){float d=std::remainder(ang-g.a,2*PI);if(std::fabs(d)<1.4f)text(s,cx+d/1.4f*cw*.9f,u*15,u*4.5f,c,true);};
+        mark(-PI/2,"С",WHITE);mark(0,"В",WHITE);mark(PI/2,"Ю",WHITE);mark(PI,"З",WHITE);
+        mark(atan2f(hz-g.py,hx-g.px),"ДОМ",{255,190,90,255});
+        DrawCircleV({sw-u*24,u*9},u*5.5f,Fade({92,62,42,255},al+.2f));text("Карта",sw-u*24,u*7.5f,u*3,WHITE,true);
+      }
+      text(g.goal<GOALS?TextFormat("Цель: %s",GOAL[g.goal]):"Цель: доживите до 14-х суток",u*8,u*27.5f,u*3.6f,{190,235,190,255});
+      if(g.cooked)text(TextFormat("Жареное мясо %d",g.cooked),u*8,u*32.5f,u*3.6f);
+      text("+",sw/2,sh/2-u*3,u*6,WHITE,true);
+      if(cfg.showFps)text(TextFormat("%d FPS",GetFPS()),sw-u*36,u*6,u*4);
+      DrawPoly(gear,8,u*5,GetTime()*10,Fade({200,226,245,255},al));DrawCircleV(gear,u*2,Fade({60,40,28,255},1));
+      DrawRing(home,u*14,u*16,0,360,48,Fade({200,226,245,255},al));DrawCircleV(home,u*14,Fade({60,40,28,255},al*.5f));
+      DrawCircleV(knob,u*7,Fade({92,62,42,255},std::min(1.f,al+.25f)));DrawRing(knob,u*6,u*7,0,360,32,Fade({232,242,250,255},al));
+      for(int b=0;b<6;b++)button(btn[b],rad,names[b],b,al,(b==0||b==2||b==3)&&g.cd>0);
+      if(g.over){DrawRectangle(0,0,sw,sh,Fade(BLACK,.6f));text(g.msg,sw/2,sh*.38f,u*9,WHITE,true);text("Коснитесь, чтобы выйти в меню",sw/2,sh*.55f,u*4.5f,WHITE,true);}
+    }else if(state==CRAFT){
+      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.75f));
+      text(TextFormat("Дрова %d   Камни %d   Шкуры %d",g.wood,g.stone,g.hide),sw/2,u*3,u*5,WHITE,true);
+      text(g.msg,sw/2,u*10,u*4,{255,214,140,255},true);
+      bool bench=g.near((int)g.px,(int)g.py,BENCH,2);
+      for(int i=0;i<=R_COUNT;i++){
+        Rectangle r={sw/2+(i%3-1.5f)*u*48+u*2,u*(14+(i/3)*12.2f),u*44,u*10.8f};
+        if(i==R_COUNT){plank(r,1,true);text("Назад",r.x+r.width/2,r.y+u*3,u*5,WHITE,true);if(hit(r))go(PLAY);continue;}
+        const Cost&c=RECIPES[i];bool ok=g.wood>=c.wood&&g.stone>=c.stone&&g.hide>=c.hide&&(!c.needBench||bench);
+        plank(r,ok?1:.55f);text(c.name,r.x+r.width/2,r.y+u*1.5f,u*4.2f,WHITE,true);
+        text(TextFormat("дров %d, камня %d, шкур %d",c.wood,c.stone,c.hide),r.x+r.width/2,r.y+u*6.5f,u*2.8f,{220,232,240,255},true);
+        if(c.needBench)DrawCircleV({r.x+u*3,r.y+u*3},u,{255,214,140,255});
+        if(hit(r)&&g.craft(i)&&(i<=R_BED||i==R_REMOVE||i==R_CHEST||i==R_TRAP))go(PLAY);
+      }
+    }else if(state==SETTINGS){
+      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.75f));text("Настройки",sw/2,u*3,u*8,WHITE,true);
+      const char* off[2]={"выкл","вкл"};const char* q[3]={"низкая","средняя","высокая"};const char* lv[5]={"очень низкая","низкая","средняя","высокая","очень высокая"};const char* sz[3]={"малый","средний","крупный"};const char* vis[3]={"слабая","средняя","яркая"};
+      for(int i=0;i<11;i++){
+        const char*s=i==10?TextFormat("Громкость: %d из 3",cfg.vol):i==0?TextFormat("Размытие: %s",off[cfg.blur]):i==1?TextFormat("Графика: %s",q[cfg.quality]):i==2?TextFormat("Лимит кадров: %d",cfg.fps):
+          i==3?TextFormat("Счётчик FPS: %s",off[cfg.showFps]):i==4?TextFormat("Покачивание: %s",off[cfg.bob]):i==5?TextFormat("Камера: %s",lv[cfg.sens]):
+          i==6?TextFormat("Размер кнопок: %s",sz[cfg.size]):i==7?TextFormat("Видимость кнопок: %s",vis[cfg.alpha]):i==8?"Расставить кнопки":"Назад";
+        Rectangle r={sw/2+(i%2?u*2:-u*72),u*(15+(i/2)*14),u*70,u*11};plank(r,1,i==8||i==9);text(s,r.x+r.width/2,r.y+u*3,u*4.6f,WHITE,true);
+        if(!hit(r))continue;
+        if(i==0)cfg.blur^=1;
+        if(i==1)cfg.quality=(cfg.quality+1)%3;
+        if(i==2){cfg.fps=cfg.fps==30?60:30;SetTargetFPS(cfg.fps);}
+        if(i==3)cfg.showFps^=1;
+        if(i==4)cfg.bob^=1;
+        if(i==5)cfg.sens=(cfg.sens+1)%5;
+        if(i==6)cfg.size=(cfg.size+1)%3;
+        if(i==7)cfg.alpha=(cfg.alpha+1)%3;
+        if(i==10)cfg.vol=(cfg.vol+1)%4;
+        save();
+        if(i==8)go(LAYOUT);
+        if(i==9)go(back);
+      }
+    }else if(state==MAP){
+      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.85f));
+      float c=u*2.2f,ox=sw/2-W*c/2,oy=u*8;
+      for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+        if(!g.seen[y*W+x])continue;int t=g.map[y*W+x];
+        Color k=t==TREE?Color{46,104,76,255}:t==WATER?Color{110,180,220,255}:t==CLIFF||t==ROCK?Color{120,126,134,255}:t==FIRE?ORANGE:t==LOG||t==RADIO?Color{150,90,50,255}:
+          t==WALL||t==DOOR||t==BED||t==BENCH||t==CHEST||t==TRAP||t==CATCH?Color{230,190,110,255}:t==PART?GOLD:t==NOTE?PINK:t==BUSH?RED:Color{222,232,240,255};
+        DrawRectangle(ox+x*c,oy+y*c,c+1,c+1,k);
+      }
+      Vector2 me={ox+g.px*c,oy+g.py*c};DrawCircleV(me,c*.8f,{220,40,40,255});DrawLineEx(me,{me.x+cosf(g.a)*c*2.5f,me.y+sinf(g.a)*c*2.5f},c*.5f,{220,40,40,255});
+      text("Карта  (север сверху)",sw/2,u*2,u*4.5f,WHITE,true);
+      Rectangle r={sw-u*34,sh-u*18,u*28,u*12};plank(r,1,true);text("Назад",r.x+r.width/2,r.y+u*3,u*5,WHITE,true);if(hit(r))go(PLAY);
+    }else if(state==LAYOUT){
+      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.6f));text("Перетащите кнопки пальцем",sw/2,u*4,u*5,WHITE,true);
+      Rectangle ok={sw/2-u*42,u*14,u*40,u*12},rs={sw/2+u*2,u*14,u*40,u*12};
+      plank(ok,1,true);text("Готово",ok.x+ok.width/2,ok.y+u*3,u*5,WHITE,true);plank(rs,1);text("Сбросить",rs.x+rs.width/2,rs.y+u*3,u*5,WHITE,true);
+      if(hit(ok)){save();go(SETTINGS);}
+      if(hit(rs)){Settings d;for(int i=0;i<7;i++){cfg.pos[i][0]=d.pos[i][0];cfg.pos[i][1]=d.pos[i][1];}}
+      if(!cnt)dragged=-1;
+      else{
+        if(tapped&&stateT>.25f){for(int b=0;b<6;b++)if(CheckCollisionPointCircle(tap,btn[b],rad))dragged=b;if(CheckCollisionPointCircle(tap,home,u*16))dragged=6;}
+        if(dragged>=0){cfg.pos[dragged][0]=Clamp((dragged==6?pts[0].x:sw-pts[0].x)/u,8,sw/u/2);cfg.pos[dragged][1]=Clamp((sh-pts[0].y)/u,8,85);}
+      }
+      DrawRing(home,u*14,u*16,0,360,48,Fade(WHITE,.7f));
+      for(int b=0;b<6;b++)button(btn[b],rad,names[b],b,al,false);
+    }
+    DrawRectangle(0,0,sw,sh,Fade(BLACK,fade));
     EndDrawing();
   }
   CloseWindow();return 0;

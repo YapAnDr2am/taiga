@@ -11,7 +11,7 @@ jobs:
           TC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           GLUE=$ANDROID_NDK_LATEST_HOME/sources/android/native_app_glue
           mkdir obj
-          for f in raylib/src/{rcore,rshapes,rtextures,rtext,rmodels,utils}.c $GLUE/android_native_app_glue.c; do
+          for f in raylib/src/{rcore,rshapes,rtextures,rtext,rmodels,utils,raudio}.c $GLUE/android_native_app_glue.c; do
             $TC/aarch64-linux-android29-clang -c $f -o obj/$(basename $f .c).o -O2 -fPIC -std=gnu99 \
               -DPLATFORM_ANDROID -DGRAPHICS_API_OPENGL_ES2 -Iraylib/src -I$GLUE
           done

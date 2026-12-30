@@ -1,4 +1,4 @@
-# Три зимние ночи
+# Стынь
 
 ## Termux (один раз)
     pkg install git gh unzip
