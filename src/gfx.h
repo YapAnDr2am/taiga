@@ -16,20 +16,25 @@ attribute vec3 vertexPosition;attribute vec3 vertexNormal;
 uniform mat4 mvp,matModel,matNormal;uniform float kind,time;varying vec3 P,N;
 void main(){P=vec3(matModel*vec4(vertexPosition,1.));N=(matNormal*vec4(vertexNormal,0.)).xyz;vec3 q=vertexPosition;if((kind>1.5&&kind<2.5)||kind<.5&&P.y>.5){float w=sin(time*1.7+P.x+P.z)*.025*max(q.y,0.);q.x+=w;q.z+=w*.6;}gl_Position=mvp*vec4(q,1.);})";
 static const char* SCENE_FS=HEAD NOISE R"(
-varying vec3 P,N;uniform vec3 viewPos,sunDir,sunCol,ambCol,fires[3];uniform vec4 colDiffuse;uniform float kind;uniform sampler2D texture0;uniform vec2 player;
+varying vec3 P,N;uniform vec3 viewPos,sunDir,sunCol,ambCol,fires[3];uniform vec4 colDiffuse;uniform float kind;uniform sampler2D texture0,texture1;uniform vec2 player;
 vec3 pbr(vec3 n,vec3 v,vec3 l,vec3 albedo,float rough,vec3 light){
   vec3 h=normalize(v+l);float nl=max(dot(n,l),0.),nv=max(dot(n,v),.001),nh=max(dot(n,h),0.),vh=max(dot(v,h),0.);
   float a=rough*rough,d=a*a/(3.1416*pow(nh*nh*(a*a-1.)+1.,2.)),k=a*.5;
   float g=nl/(nl*(1.-k)+k)*nv/(nv*(1.-k)+k);vec3 F=.04+.96*pow(1.-vh,5.)*vec3(1.);
   return ((1.-F)*albedo+d*g*F/max(4.*nl*nv,.001)*3.1416)*light*nl;}
+float detail(vec2 uv){vec4 d=texture2D(texture1,uv);
+  return kind<.5?d.r:kind<1.5?d.g:kind<2.5?d.b:kind<3.5?d.a:kind<4.5?d.r:d.b;}
 void main(){
   float dist=length(P-viewPos);vec3 v=normalize(viewPos-P),n=normalize(N);if(dot(n,v)<0.)n=-n;
-  vec3 s=vec3(8.);float rough=.85;
-  if(kind<.5){s=vec3(5.);rough=.55;}else if(kind<1.5){s=vec3(30.,4.,30.);}else if(kind<2.5){s=vec3(18.);}else if(kind<3.5){s=vec3(9.);rough=.7;}else if(kind<4.5){s=vec3(3.);rough=.12;}
-  float t=fbm(P*s);
-  vec3 bump=vec3(fbm(P*s+vec3(.3,0,0)),fbm(P*s+vec3(0,.3,0)),fbm(P*s+vec3(0,0,.3)))-t;
-  n=normalize(n-bump*(kind<.5?.5:1.5));
-  vec3 albedo=colDiffuse.rgb*colDiffuse.rgb*(.7+.6*t);
+  float rough=.85,s=1.6,bk=1.;
+  if(kind<.5){s=.45;rough=.55;bk=.6;}else if(kind<1.5){s=1.3;bk=2.2;}else if(kind<2.5){s=1.1;}else if(kind<3.5){s=.8;rough=.7;bk=2.;}else if(kind<4.5){s=.35;rough=.12;bk=.3;}
+  vec3 w=abs(n);w*=w;w/=w.x+w.y+w.z;
+  float t=w.x*detail(P.zy*s)+w.y*detail(P.xz*s)+w.z*detail(P.xy*s);
+  vec2 uv=w.y>w.x&&w.y>w.z?P.xz:w.x>w.z?P.zy:P.xy;uv*=s;
+  float du=detail(uv+vec2(.004,0.))-detail(uv),dv=detail(uv+vec2(0.,.004))-detail(uv);
+  vec3 g=w.y>w.x&&w.y>w.z?vec3(du,0.,dv):w.x>w.z?vec3(0.,dv,du):vec3(du,dv,0.);
+  n=normalize(n-g*bk*(1.-clamp(dist/12.,0.,1.)));
+  vec3 albedo=colDiffuse.rgb*colDiffuse.rgb*(.25+1.5*t);
   float sh=texture2D(texture0,P.xz/64.).r*(1.-smoothstep(.1,1.4,P.y));
   sh=max(sh,(1.-smoothstep(.08,.35,length(P.xz-player)))*.6*step(P.y,.02));
   vec3 c=albedo*ambCol*(.6+.4*n.y)*(1.-.35*sh)+pbr(n,v,sunDir,albedo,rough,sunCol*(1.-.85*sh));
@@ -37,7 +42,7 @@ void main(){
   if(kind<.5)c+=sunCol*step(.985,hash(floor(P*90.)+floor(v*6.)))*.7*(1.-sh);
   if(kind>3.5&&kind<4.5)c=mix(c,ambCol*1.8,rim*.8);
   for(int i=0;i<3;i++){vec3 d=fires[i]-P;float r2=dot(d,d);c+=pbr(n,v,normalize(d),albedo,rough,vec3(5.,2.2,.6)/(1.+r2*.6));}
-  if(kind>4.5&&kind<5.5)c=colDiffuse.rgb*(1.+t);
+  if(kind>4.5&&kind<5.5)c=colDiffuse.rgb*(.6+1.6*t);
   gl_FragColor=vec4(sqrt(clamp(c,0.,1.)),clamp(dist/30.,0.,1.));})";
 // GPU-частицы: положение считается целиком в вершинном шейдере
 static const char* PART_VS=HEAD R"(
@@ -60,10 +65,10 @@ void main(){
   for(int i=1;i<5;i++)c+=texture2D(texture0,uv+blur*(float(i)/4.-.5)).rgb;
   c/=5.;if(dot(blur,blur)<.000001)c=s.rgb;c*=c;
   vec2 q=uv*2.-1.;vec3 ray=normalize(fwd+right*q.x+up*q.y);
-  float far=min(s.a*30.,16.),stp=far/10.,T=1.;vec3 fog=vec3(0.);
-  if(q_>.5){for(int i=0;i<10;i++){
+  float far=min(s.a*30.,16.),stp=far/6.,T=1.;vec3 fog=vec3(0.);
+  if(q_>.5){for(int i=0;i<6;i++){
     vec3 p=viewPos+ray*(float(i)+hash(vec3(uv*999.,time)))*stp;
-    float d=dense*exp(-max(p.y,0.)*1.1)*smoothstep(.25,.8,fbm(p*.45+vec3(time*.25,0.,time*.1)));
+    float d=dense*exp(-max(p.y,0.)*1.1)*smoothstep(.2,.8,noise(p*.5+vec3(time*.25,0.,time*.1)));
     vec3 f=fire-p;float a=exp(-d*stp);
     fog+=T*(1.-a)*(fogCol+vec3(2.5,1.,.25)/(1.+dot(f,f)));T*=a;}}else{T=exp(-far*dense*.4);fog=fogCol*(1.-T);}
   if(s.a>.99){
@@ -110,6 +115,20 @@ struct View { bool menu=false; bool blur=true; float storm=0; int quality=1; flo
 struct Gfx{
   Shader sc,pt,post;Material mat,pmat;Mesh land,trunk[3],leaf[3],cap[3],rock,parts,sph,cyl,box;RenderTexture2D rt={};
   float yaw=0,pit=0;Texture2D shadow={};std::vector<unsigned char> sm;int key=-1;
+  int kindLoc=-1;std::vector<float> turn;
+  Texture2D makeDetail(){
+    const int N=512;std::vector<unsigned char> d(N*N*4,128);
+    auto rnd=[](int n){return GetRandomValue(0,n-1);};
+    auto stroke=[&](int ch,float x,float y,float a,int len,int val){
+      for(int i=0;i<len;i++){int u=((int)(x+cosf(a)*i)%N+N)%N,v=((int)(y+sinf(a)*i)%N+N)%N;unsigned char&p=d[(v*N+u)*4+ch];p=(unsigned char)((p+val*2)/3);}};
+    for(int i=0;i<14000;i++){float x=rnd(N),y=rnd(N);int v=rnd(2)?255:60+rnd(90);stroke(0,x,y,0,2,v);stroke(0,x,y+1,0,2,v);} // зёрна снега
+    for(int i=0;i<3500;i++)stroke(1,rnd(N),rnd(N),PI/2+(rnd(100)-50)*.004f,8+rnd(50),i%3?20+rnd(60):170+rnd(80)); // кора
+    for(int i=0;i<9000;i++)stroke(2,rnd(N),rnd(N),rnd(628)*.01f,6+rnd(14),rnd(2)?rnd(70):180+rnd(75)); // хвоя и мех
+    for(int i=0;i<9000;i++)stroke(3,rnd(N),rnd(N),rnd(628)*.01f,1+rnd(4),rnd(256)); // зерно камня
+    for(int i=0;i<110;i++){float x=rnd(N),y=rnd(N),a=rnd(628)*.01f;for(int k=0;k<14;k++){stroke(3,x,y,a,9,0);x+=cosf(a)*8;y+=sinf(a)*8;a+=(rnd(100)-50)*.02f;}} // трещины
+    Image img={d.data(),N,N,1,PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};Texture2D t=LoadTextureFromImage(img);
+    GenTextureMipmaps(&t);SetTextureFilter(t,TEXTURE_FILTER_TRILINEAR);SetTextureWrap(t,TEXTURE_WRAP_REPEAT);return t;
+  }
   void set(Shader s,const char*name,const void*val,int type){SetShaderValue(s,GetShaderLocation(s,name),val,type);}
   void v3(Shader s,const char*name,Vector3 v){set(s,name,&v,SHADER_UNIFORM_VEC3);}
   void f1(Shader s,const char*name,float v){set(s,name,&v,SHADER_UNIFORM_FLOAT);}
@@ -135,6 +154,7 @@ struct Gfx{
     sm.assign(512*512,0);Image img={sm.data(),512,512,1,PIXELFORMAT_UNCOMPRESSED_GRAYSCALE};
     shadow=LoadTextureFromImage(img);SetTextureFilter(shadow,TEXTURE_FILTER_BILINEAR);
     mat.maps[MATERIAL_MAP_DIFFUSE].texture=shadow;
+    mat.maps[MATERIAL_MAP_SPECULAR].texture=makeDetail();kindLoc=GetShaderLocation(sc,"kind");
     sph=GenMeshSphere(1,10,14);cyl=GenMeshCylinder(1,1,12);box=GenMeshCube(1,1,1);
     Builder g;
     for(int i=0;i<72;i++)for(int j=0;j<72;j++){
@@ -158,7 +178,7 @@ struct Gfx{
     }
     UploadMesh(&parts,false);
   }
-  void put(Mesh&m,float kind,Color c,Matrix tr){f1(sc,"kind",kind);mat.maps[MATERIAL_MAP_DIFFUSE].color=c;DrawMesh(m,mat,tr);}
+  void put(Mesh&m,float kind,Color c,Matrix tr){SetShaderValue(sc,kindLoc,&kind,SHADER_UNIFORM_FLOAT);mat.maps[MATERIAL_MAP_DIFFUSE].color=c;DrawMesh(m,mat,tr);}
   void draw(Mesh&m,float kind,Color c,Vector3 p,Vector3 s,float rot=0){
     put(m,kind,c,MatrixMultiply(MatrixMultiply(MatrixScale(s.x,s.y,s.z),MatrixRotateY(rot)),MatrixTranslate(p.x,p.y,p.z)));
   }
@@ -212,10 +232,10 @@ struct Gfx{
     Vector3 look={cosf(g.a),0,sinf(g.a)},right={-look.z,0,look.x};float far=view.quality?15:11;
     for(int y=-1;y<=H;y++)for(int x=-1;x<=W;x++){
       float cx=x+.5f,cz=y+.5f,dx=cx-g.px,dz=cz-g.py,d=std::hypot(dx,dz);
-      if(d>far||(d>2.5f&&(dx*look.x+dz*look.z)/d<0))continue;
+      if(d>far||(d>2.5f&&(dx*look.x+dz*look.z)/d<.35f))continue;
       float gy=ground(cx,cz);int k=((x*7+y*13)%3+3)%3;float rot=x*2.1f+y;Vector3 p={cx,gy,cz};
       switch(g.get(x,y)){
-        case TREE:{float sz=.9f+((x*31+y*17)&7)*.07f;Vector3 s={sz,sz,sz};draw(trunk[k],1,{98,70,48,255},p,s,rot);draw(leaf[k],2,{44,94,70,255},p,s,rot);draw(cap[k],0,{240,246,252,255},p,s,rot);}break;
+        case TREE:{float sz=.9f+((x*31+y*17)&7)*.07f;Vector3 s={sz,sz,sz};draw(trunk[k],1,{98,70,48,255},p,s,rot);draw(leaf[k],2,{44,94,70,255},p,s,rot);if(d<9||view.quality==2)draw(cap[k],0,{240,246,252,255},p,s,rot);}break;
         case ROCK:draw(rock,3,{140,145,142,255},{cx,gy+.15f,cz},{.38f,.28f,.34f},rot);break;
         case CLIFF:{float hh=.9f+((x*13+y*7)&3)*.35f;
           draw(rock,3,{112,118,124,255},{cx,gy+hh*.4f,cz},{.66f,hh*.7f,.66f},rot);
@@ -251,7 +271,9 @@ struct Gfx{
           draw(trunk[0],5,{255,140,30,255},{cx,gy+.1f,cz},{1.1f,.28f+sinf(time*11+x)*.05f,1.1f},time*3);break;
       }
     }
-    for(auto&a:g.animals)animal(a,time);
+    turn.resize(g.animals.size());
+    for(size_t i=0;i<g.animals.size();i++){Animal a=g.animals[i];float d=std::remainder(a.a-turn[i],2*PI);turn[i]+=d*std::min(1.f,dt*6);a.a=turn[i];
+      if(std::hypot(a.rx-g.px,a.ry-g.py)<far)animal(a,time);}
     for(auto&b:g.shots)draw(sph,0,{245,250,255,255},{b.x,b.h,b.y},{.07f,.07f,.07f});
     for(int i=0;i<6;i++){ // вороны
       float a=time*.25f+i*1.7f,rad=4+i;Vector3 p={g.px+cosf(a)*rad,3.2f+sinf(time+i)*.4f,g.py+sinf(a)*rad};
@@ -275,13 +297,15 @@ struct Gfx{
       // руки, инструмент и удар
       float hit=sinf(g.swing/.35f*PI);Vector3 cf=Vector3Normalize(Vector3Subtract(cam.target,cam.position)),cu=Vector3CrossProduct(right,cf);
       auto eye=[&](float x,float y,float z){return Vector3Add(cam.position,Vector3Add(Vector3Add(Vector3Scale(right,x),Vector3Scale(cu,y)),Vector3Scale(cf,z)));};
+      if(g.tool==5&&g.balls)draw(sph,0,{245,250,255,255},eye(.17f-hit*.09f,-.11f+hit*.06f,.31f+hit*.14f),{.045f,.045f,.045f});
       Vector3 hand=eye(.17f-hit*.09f,-.15f+hit*.06f,.3f+hit*.14f);
       limb(eye(.27f,-.27f,.14f),hand,.032f,coat);draw(sph,6,{200,150,115,255},hand,{.034f,.034f,.034f});
-      if(g.axe||g.spear||g.pick){
-        Vector3 tip=eye(.14f-hit*.14f,(g.spear?.02f:.01f)-hit*.14f,(g.spear?.62f:.42f)+hit*.12f);
+      if(g.tool>=1&&g.tool<=4){
+        Vector3 tip=eye(.14f-hit*.14f,(g.tool==1?.02f:.01f)-hit*.14f,(g.tool==1||g.tool==4?.62f:.42f)+hit*.12f);
         limb(Vector3Lerp(hand,tip,-.35f),tip,.011f,{130,92,56,255});
-        draw(rock,3,{150,156,162,255},tip,{.032f,.032f,.032f});
-        if(!g.spear&&g.axe)limb(tip,Vector3Add(tip,Vector3Scale(right,-.07f)),.022f,{150,156,162,255});
+        draw(rock,g.tool==4?1:3,g.tool==4?Color{200,60,50,255}:Color{150,156,162,255},tip,{.032f,.032f,.032f});
+        if(g.tool==3)limb(Vector3Add(tip,Vector3Scale(right,.07f)),Vector3Add(tip,Vector3Scale(right,-.07f)),.014f,{150,156,162,255});
+        if(g.tool==2)limb(tip,Vector3Add(tip,Vector3Scale(right,-.07f)),.022f,{150,156,162,255});
       }
     }
     v3(pt,"viewPos",cam.position);v3(pt,"right",right);f1(pt,"time",fmodf(time,600));f1(pt,"bright",.35f+.65f*L);f1(pt,"storm",storm);

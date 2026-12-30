@@ -1,12 +1,13 @@
 #include "raylib.h"
 #include "gfx.h"
 #include "audio.h"
+#include "icons.h"
 #include <ctime>
 #include <cstdio>
 struct Settings {
-  int ver=4,vol=2,blur=1,quality=1,fps=60,showFps=0,bob=1,sens=2,size=1,alpha=1;
-  // кнопки: x от правого края, y от низа; последняя — джойстик (x от левого края)
-  float pos[7][2]={{13,16},{13,39},{34,36},{34,13},{13,62},{32,59},{24,24}};
+  int ver=5,vol=2,blur=1,quality=1,fps=60,showFps=0,bob=1,sens=2,size=1,alpha=1;
+  // действие, крафт, сон (x от правого края), джойстик (x от левого)
+  float pos[4][2]={{15,18},{12,44},{32,13},{24,24}};
 };
 static const char* PATH="/data/data/com.taiga.game/files/settings.bin";
 static Settings cfg;
@@ -26,21 +27,14 @@ static void plank(Rectangle r,float al,bool hot=false){
   DrawRectangleRounded({r.x+u*.6f,r.y-u*.3f,r.width-u*1.2f,u*1.2f},1,6,Fade({232,242,250,255},al));
   for(float k:{.2f,.55f,.8f})DrawTriangle({r.x+r.width*k-u*.5f,r.y+u*.5f},{r.x+r.width*k,r.y+u*2.2f},{r.x+r.width*k+u*.5f,r.y+u*.5f},Fade({200,226,245,255},al));
 }
-static void button(Vector2 c,float r,const char*label,int icon,float al,bool busy){
-  DrawPoly(c,8,r*1.08f,22.5f,Fade({200,226,245,255},al*.8f));
-  DrawPoly(c,8,r,22.5f,Fade(busy?Color{40,30,24,255}:Color{92,62,42,255},al));
-  Color w=Fade(RAYWHITE,std::min(1.f,al+.3f));Vector2 m={c.x,c.y-r*.22f};float k=r*.35f;
-  if(icon==0){DrawLineEx({m.x-k,m.y+k},{m.x+k*.6f,m.y-k*.6f},k*.25f,w);DrawCircleSector({m.x+k*.5f,m.y-k*.5f},k*.65f,-135,45,8,w);}
-  if(icon==1){DrawCircleV({m.x-k*.2f,m.y-k*.2f},k*.65f,w);DrawLineEx(m,{m.x+k,m.y+k},k*.3f,w);DrawCircleV({m.x+k,m.y+k},k*.25f,w);}
-  if(icon==2){DrawCircleV({m.x-k*.5f,m.y+k*.3f},k*.55f,w);DrawCircleV({m.x+k*.5f,m.y+k*.3f},k*.55f,w);DrawCircleV({m.x,m.y-k*.45f},k*.55f,w);}
-  if(icon==3){DrawCircleV({m.x+k*.4f,m.y-k*.3f},k*.6f,w);for(int i=0;i<3;i++)DrawLineEx({m.x-k*1.1f,m.y+i*k*.4f},{m.x-k*.2f,m.y-k*.3f+i*k*.4f},k*.15f,w);}
-  if(icon==4){DrawLineEx({m.x-k,m.y+k},{m.x+k,m.y-k},k*.3f,w);DrawLineEx({m.x-k,m.y-k},{m.x+k,m.y+k},k*.3f,w);DrawRectangle(m.x+k*.4f,m.y-k*1.2f,k*.8f,k*.6f,w);}
-  if(icon==5){DrawCircleV(m,k,w);DrawCircleV({m.x+k*.5f,m.y-k*.35f},k*.85f,Fade({92,62,42,255},1));}
-  text(label,c.x,c.y+r*.3f,r*.34f,w,true);
+static void button(Vector2 c,float r,int ic,float al,bool busy){
+  DrawCircleV(c,r*1.07f,Fade({200,226,245,255},al*.8f));
+  DrawCircleV(c,r,Fade(busy?Color{40,30,24,255}:Color{92,62,42,255},al));
+  icon(ic,c,r*.58f,std::min(1.f,al+.35f));
 }
 enum State { MENU, PLAY, CRAFT, SETTINGS, LAYOUT, MAP };
 int main(){
-  srand(time(nullptr));InitWindow(0,0,"Стынь");load();SetTargetFPS(cfg.fps);
+  srand(time(nullptr));InitWindow(0,0,"Frostbound");load();SetTargetFPS(cfg.fps);
   int cp[95+256],n=0;for(int c=32;c<127;c++)cp[n++]=c;for(int c=0x400;c<0x500;c++)cp[n++]=c;
   font=LoadFontEx("font.ttf",96,cp,n);SetTextureFilter(font.texture,TEXTURE_FILTER_BILINEAR);
   Game g;g.reset();bool saved=g.load(SAVE),confirm=false;float autosave=0;Game menu;Gfx gfx;gfx.init();
@@ -52,7 +46,8 @@ int main(){
   State state=MENU,back=MENU;int stickId=-1,lookId=-1,dragged=-1,prev[10],np=0;Vector2 last={};float pitch=0,bob=0,stateT=0,fade=1;
   bool quit=false;Audio audio;audio.init();float stepAt=0,howl=8;
   Camera3D cam={};cam.up={0,1,0};cam.fovy=60;cam.projection=CAMERA_PERSPECTIVE;
-  const char* names[6]={"Бить","Есть","Лепить","Бросить","Крафт","Сон"};
+  float mf=0,ms=0,turnLeft=0,pitchTo=0;
+  auto owned=[&](int i){return i==1?g.spear:i==2?g.axe:i==3?g.pick:i==4?g.rod:true;};
   auto go=[&](State s){if(state==PLAY&&saved&&!g.over)g.save(SAVE);confirm=false;state=s;stateT=0;stickId=lookId=dragged=-1;};
   while(!quit&&!WindowShouldClose()){
     float dt=std::min(GetFrameTime(),.1f),sw=GetScreenWidth(),sh=GetScreenHeight();u=sh/100;stateT+=dt;fade=std::max(0.f,fade-dt*1.2f);
@@ -62,8 +57,8 @@ int main(){
     bool tapped=false;Vector2 tap={-1,-1};for(int i=0;i<cnt;i++)if(fresh[i]){tapped=true;tap=pts[i];}
     auto hit=[&](Rectangle r){if(!tapped||stateT<.25f||!CheckCollisionPointRec(tap,r))return false;tapped=false;return true;};
     float rad=u*(7.5f+cfg.size*1.6f),al=.35f+cfg.alpha*.22f;
-    Vector2 btn[6];for(int b=0;b<6;b++)btn[b]={sw-u*cfg.pos[b][0],sh-u*cfg.pos[b][1]};
-    Vector2 home={u*cfg.pos[6][0],sh-u*cfg.pos[6][1]},knob=home,gear={sw-u*9,u*9};
+    Vector2 btn[3];for(int b=0;b<3;b++)btn[b]={sw-u*cfg.pos[b][0],sh-u*cfg.pos[b][1]};
+    Vector2 home={u*cfg.pos[3][0],sh-u*cfg.pos[3][1]},knob=home,gear={sw-u*9,u*9};
     bool inMenu=state==MENU||(back==MENU&&(state==SETTINGS||state==LAYOUT));
     float fwd=0,side=0;
     if(state==PLAY){
@@ -75,9 +70,15 @@ int main(){
           if(g.over){if(stateT>.5f){g.reset();makeMenu();go(MENU);fade=1;}used=true;}
           else if(CheckCollisionPointCircle(p,{sw-u*24,u*9},u*7)){go(MAP);used=true;}
           else if(CheckCollisionPointCircle(p,gear,u*8)){back=PLAY;go(SETTINGS);used=true;}
-          for(int b=0;b<6&&!used&&state==PLAY;b++)if(CheckCollisionPointCircle(p,btn[b],rad)){
+          for(int b=0;b<3&&!used&&state==PLAY;b++)if(CheckCollisionPointCircle(p,btn[b],b?rad:rad*1.3f)){
             used=true;
-            if(b==4)go(CRAFT);else{const Act acts[6]={USE,EAT,MAKESNOW,THROW,USE,SLEEP};g.action(acts[b]);}
+            if(b==0)g.action(USE);else if(b==1)go(CRAFT);else g.action(SLEEP);
+          }
+          for(int i=0;i<7&&!used&&state==PLAY;i++)if(CheckCollisionPointRec(p,{sw/2+(i-3.5f)*u*13,sh-u*14,u*12,u*12})){
+            used=true;
+            if(!owned(i))g.msg="Сначала сделайте этот предмет в крафте.";
+            else if(i==5&&g.tool==5)g.action(MAKESNOW);
+            else g.tool=i;
           }
           if(!used){if(stickId<0&&CheckCollisionPointCircle(p,home,u*22))stickId=id;else{lookId=id;last=p;}}
         }
@@ -85,12 +86,16 @@ int main(){
           stickOn=true;float dx=p.x-home.x,dy=p.y-home.y,k=std::max(1.f,std::hypot(dx,dy)/(u*14));
           dx/=k;dy/=k;knob={home.x+dx,home.y+dy};side=dx/(u*14);fwd=-dy/(u*14);
         }else if(id==lookId){
-          lookOn=true;float s=.0025f+cfg.sens*.0018f;g.a+=(p.x-last.x)*s;pitch=Clamp(pitch-(p.y-last.y)*s*.7f,-1.25f,.8f);last=p;
+          lookOn=true;float s=.0025f+cfg.sens*.0018f;turnLeft+=(p.x-last.x)*s;pitchTo=Clamp(pitchTo-(p.y-last.y)*s*.7f,-1.25f,.8f);last=p;
         }
       }
       if(!stickOn)stickId=-1;
       if(!lookOn)lookId=-1;
-      float ox=g.px,oy=g.py;if(!g.over)g.move(fwd,side,dt);g.update(dt);bob+=std::hypot(g.px-ox,g.py-oy)*4.5f;
+      float k=std::min(1.f,dt*9);mf+=(fwd-mf)*k;ms+=(side-ms)*k;
+      float turn=turnLeft*std::min(1.f,dt*20);g.a+=turn;turnLeft-=turn;pitch+=(pitchTo-pitch)*std::min(1.f,dt*20);
+      if(std::fabs(mf)<.02f)mf=0;
+      if(std::fabs(ms)<.02f)ms=0;
+      float ox=g.px,oy=g.py;if(!g.over)g.move(mf,ms,dt);g.update(dt);bob+=std::hypot(g.px-ox,g.py-oy)*4.5f;
       autosave+=dt;
       if(g.over){if(saved){remove(SAVE);saved=false;}}
       else if(!saved||autosave>5){g.save(SAVE);saved=true;autosave=0;}
@@ -106,6 +111,7 @@ int main(){
       }
       howl-=dt;if(inMenu&&howl<0){howl=9+rand()%8;audio.play(S_HOWL,v*.6f);}
     }
+    static float amp=0;amp+=((std::fabs(mf)+std::fabs(ms)>.1f?1:0)-amp)*std::min(1.f,dt*6);
     View view;view.storm=g.storm>0?1:0;view.blur=cfg.blur;view.quality=cfg.quality;view.menu=inMenu;view.pitch=pitch;view.step=bob;
     if(inMenu){
       float a=sinf(GetTime()*.1f)*.25f;menu.a=a;
@@ -113,7 +119,7 @@ int main(){
       cam.position={menu.px,.85f,menu.py};cam.target={menu.px+cosf(a),.9f,menu.py+sinf(a)};
       gfx.render(menu,cam,view,dt);
     }else{
-      float eye=(g.sleep?.35f:.75f)+(cfg.bob?sinf(bob*2)*.035f:0);
+      float eye=(g.sleep?.35f:.75f)+(cfg.bob?sinf(bob*2)*.035f*amp:0);
       cam.position={g.px,eye,g.py};cam.target={g.px+cosf(g.a),eye+tanf(pitch),g.py+sinf(g.a)};
       gfx.render(g,cam,view,dt);
     }
@@ -128,7 +134,7 @@ int main(){
         DrawLineEx(o,e,u*.8f,Fade({200,230,255,255},a));
         for(float s:{-.8f,.8f})DrawLineEx(m,{m.x+cosf(q+s)*u*4*a,m.y+sinf(q+s)*u*4*a},u*.6f,Fade({200,230,255,255},a));}
       DrawCircleV(o,u*2,Fade({242,169,59,255},a));
-      text("СТЫНЬ",u*36-(1-ease(.4f))*u*30,u*9,u*20,Fade({232,244,255,255},ease(.4f)));
+      text("FROSTBOUND",u*35-(1-ease(.4f))*u*30,u*11,u*15,Fade({232,244,255,255},ease(.4f)));
       text("тайга помнит каждый костёр",u*37,u*29,u*4.2f,Fade({170,200,225,255},ease(.7f)));
       const char* items[4]={saved?"Продолжить":"Выживать",confirm?"Стереть и начать?":"Новая игра","Настройки","Выход"};
       for(int i=0;i<4;i++){float e=ease(.8f+i*.15f);Rectangle r={u*10-(1-e)*u*60,u*(39+i*15),u*56,u*12};
@@ -137,47 +143,70 @@ int main(){
         if(i==0){go(PLAY);fade=1;}
         if(i==1){
           if(saved&&!confirm)confirm=true;
-          else{remove(SAVE);saved=false;g.reset();makeMenu();pitch=0;go(PLAY);fade=1;}
+          else{remove(SAVE);saved=false;g.reset();makeMenu();pitch=pitchTo=turnLeft=0;go(PLAY);fade=1;}
         }
         if(i==2){back=MENU;go(SETTINGS);}
         if(i==3)quit=true;
       }
     }else if(state==PLAY){
-      text(TextFormat("Здоровье %.0f  Сытость %.0f  Вода %.0f  Тепло %.0f  Силы %.0f",g.hp,g.food,g.water,g.warm,g.stam),u*8,u*4,u*4);
+      { // шкалы
+        const int ic[5]={I_HEART,I_FOOD,I_DROP,I_TEMP,I_BOLT};const float val[5]={g.hp,g.food,g.water,g.warm,g.stam};
+        const Color cl[5]={{232,70,66,255},{220,140,60,255},{80,170,240,255},{250,200,80,255},{150,220,120,255}};
+        static float shown[5]={100,90,90,100,100};
+        for(int i=0;i<5;i++){shown[i]+=(val[i]-shown[i])*std::min(1.f,dt*5);float y=u*(5+i*5.6f);icon(ic[i],{u*7,y},u*2.4f);
+          DrawRectangleRounded({u*11,y-u*1.3f,u*30,u*2.6f},1,6,Fade(BLACK,.45f));
+          if(shown[i]>2)DrawRectangleRounded({u*11,y-u*1.3f,u*.3f*shown[i],u*2.6f},1,6,cl[i]);}
+        const int ri[4]={I_WOOD,I_STONE,I_HIDE,I_BOLT};const int rv[3]={g.wood,g.stone,g.hide};
+        for(int i=0;i<3;i++){float x=u*(48+i*14);icon(ri[i],{x,u*6},u*2.6f);text(TextFormat("%d",rv[i]),x+u*4,u*3.8f,u*4.5f);}
+      }
       float t=std::fmod(g.time,CYCLE);int left=(int)(t<DAYLEN?DAYLEN-t:CYCLE-t);
-      text(TextFormat("День %d из 14  %s %d:%02d%s",std::min(DAYS,1+(int)(g.time/CYCLE)),t<DAYLEN?"до ночи":"до рассвета",left/60,left%60,g.indoors()?"  В доме":""),u*8,u*10,u*4);
-      text(TextFormat("Дрова %d  Камни %d  Шкуры %d  Ягоды %d  Мясо %d  Снежки %d",g.wood,g.stone,g.hide,g.berry,g.meat,g.balls),u*8,u*16,u*3.6f);
-      text(g.msg,u*8,u*22,u*4,{255,214,140,255});
-      { // компас и направление к дому
+      icon(t<DAYLEN?I_FIRE:I_SLEEP,{u*92,u*6},u*2.6f);
+      text(TextFormat("%d/14  %d:%02d",std::min(DAYS,1+(int)(g.time/CYCLE)),left/60,left%60),u*96,u*3.8f,u*4.5f);
+      if(g.indoors())icon(I_DOOR,{u*124,u*6},u*3);
+      text(g.msg,sw/2,sh-u*22,u*3.8f,{255,214,140,255},true);
+      text(g.goal<GOALS?GOAL[g.goal]:"Доживите до 14-х суток",u*4,u*32,u*3.2f,{190,235,190,255});
+      text("+",sw/2,sh/2-u*3,u*6,WHITE,true);
+      if(cfg.showFps)text(TextFormat("%d FPS",GetFPS()),sw-u*18,sh-u*6,u*4);
+      { // компас
         float hx=20.5f,hz=20.5f;
         for(int i=0;i<W*H;i++)if(g.map[i]==BED){hx=i%W+.5f;hz=i/W+.5f;break;}
-        float cx=sw*.64f,cw=u*24;DrawRectangleRounded({cx-cw,u*14,cw*2,u*7},.5f,8,Fade(BLACK,.35f));
-        auto mark=[&](float ang,const char*s,Color c){float d=std::remainder(ang-g.a,2*PI);if(std::fabs(d)<1.4f)text(s,cx+d/1.4f*cw*.9f,u*15,u*4.5f,c,true);};
-        mark(-PI/2,"С",WHITE);mark(0,"В",WHITE);mark(PI/2,"Ю",WHITE);mark(PI,"З",WHITE);
-        mark(atan2f(hz-g.py,hx-g.px),"ДОМ",{255,190,90,255});
-        DrawCircleV({sw-u*24,u*9},u*5.5f,Fade({92,62,42,255},al+.2f));text("Карта",sw-u*24,u*7.5f,u*3,WHITE,true);
+        float cx=sw*.55f,cw=u*24;DrawRectangleRounded({cx-cw,u*11,cw*2,u*6},.5f,8,Fade(BLACK,.3f));
+        auto mark=[&](float ang,const char*s){float d=std::remainder(ang-g.a,2*PI);if(std::fabs(d)<1.4f)text(s,cx+d/1.4f*cw*.9f,u*12,u*3.8f,WHITE,true);};
+        mark(-PI/2,"N");mark(0,"E");mark(PI/2,"S");mark(PI,"W");
+        float d=std::remainder(atan2f(hz-g.py,hx-g.px)-g.a,2*PI);if(std::fabs(d)<1.4f)icon(I_WALL,{cx+d/1.4f*cw*.9f,u*19},u*2);
       }
-      text(g.goal<GOALS?TextFormat("Цель: %s",GOAL[g.goal]):"Цель: доживите до 14-х суток",u*8,u*27.5f,u*3.6f,{190,235,190,255});
-      if(g.cooked)text(TextFormat("Жареное мясо %d",g.cooked),u*8,u*32.5f,u*3.6f);
-      text("+",sw/2,sh/2-u*3,u*6,WHITE,true);
-      if(cfg.showFps)text(TextFormat("%d FPS",GetFPS()),sw-u*36,u*6,u*4);
+      DrawCircleV({sw-u*24,u*9},u*5.5f,Fade({92,62,42,255},al+.2f));icon(I_MAP,{sw-u*24,u*9},u*3.5f);
       DrawPoly(gear,8,u*5,GetTime()*10,Fade({200,226,245,255},al));DrawCircleV(gear,u*2,Fade({60,40,28,255},1));
       DrawRing(home,u*14,u*16,0,360,48,Fade({200,226,245,255},al));DrawCircleV(home,u*14,Fade({60,40,28,255},al*.5f));
       DrawCircleV(knob,u*7,Fade({92,62,42,255},std::min(1.f,al+.25f)));DrawRing(knob,u*6,u*7,0,360,32,Fade({232,242,250,255},al));
-      for(int b=0;b<6;b++)button(btn[b],rad,names[b],b,al,(b==0||b==2||b==3)&&g.cd>0);
+      button(btn[0],rad*1.3f,g.tool==5&&!g.balls?I_SNOW:g.tool,al,g.cd>0);
+      button(btn[1],rad,I_CRAFT,al,false);button(btn[2],rad,I_SLEEP,al,false);
+      { // хотбар
+        static float sel=0;sel+=(g.tool-sel)*std::min(1.f,dt*14);
+        for(int i=0;i<7;i++){Rectangle r={sw/2+(i-3.5f)*u*13,sh-u*14,u*12,u*12};
+          DrawRectangleRounded(r,.25f,6,Fade({40,28,20,255},.65f));icon(i,{r.x+u*6,r.y+u*6},u*3.8f,owned(i)?1:.25f);
+          if(i==5)text(TextFormat("%d",g.balls),r.x+u*8,r.y+u*7.5f,u*3.5f);
+          if(i==6)text(TextFormat("%d",g.cooked+g.meat+g.berry),r.x+u*8,r.y+u*7.5f,u*3.5f);}
+        DrawRectangleRoundedLines({sw/2+(sel-3.5f)*u*13,sh-u*14,u*12,u*12},.25f,6,{255,200,90,255});
+      }
       if(g.over){DrawRectangle(0,0,sw,sh,Fade(BLACK,.6f));text(g.msg,sw/2,sh*.38f,u*9,WHITE,true);text("Коснитесь, чтобы выйти в меню",sw/2,sh*.55f,u*4.5f,WHITE,true);}
     }else if(state==CRAFT){
-      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.75f));
-      text(TextFormat("Дрова %d   Камни %d   Шкуры %d",g.wood,g.stone,g.hide),sw/2,u*3,u*5,WHITE,true);
-      text(g.msg,sw/2,u*10,u*4,{255,214,140,255},true);
+      float in=Clamp(stateT/.25f,0,1),slide=(1-in)*(1-in)*u*25;
+      DrawRectangle(0,0,sw,sh,Fade({4,10,24,255},.8f*in));
+      const int have[3]={g.wood,g.stone,g.hide},res[3]={I_WOOD,I_STONE,I_HIDE};
+      for(int k=0;k<3;k++){float x=sw/2+(k-1)*u*18;icon(res[k],{x-u*3,u*5},u*2.8f);text(TextFormat("%d",have[k]),x+u,u*2.8f,u*4.5f);}
+      text(g.msg,sw/2,u*9.5f,u*3.4f,{255,214,140,255},true);
       bool bench=g.near((int)g.px,(int)g.py,BENCH,2);
+      const int ic[R_COUNT]={I_FIRE,I_BENCH,I_WALL,I_DOOR,I_BED,I_SPEAR,I_KNIFE,I_AXE,I_PICK,I_COAT,I_CROSS,I_CHEST,I_TRAP,I_FOOD,I_IN,I_OUT,I_ROD};
       for(int i=0;i<=R_COUNT;i++){
-        Rectangle r={sw/2+(i%3-1.5f)*u*48+u*2,u*(14+(i/3)*12.2f),u*44,u*10.8f};
-        if(i==R_COUNT){plank(r,1,true);text("Назад",r.x+r.width/2,r.y+u*3,u*5,WHITE,true);if(hit(r))go(PLAY);continue;}
+        Rectangle r={sw/2+(i%6-3)*u*27+u,u*(16+(i/6)*27)+slide,u*25,u*25};
+        if(i==R_COUNT){plank(r,1,true);text("Назад",r.x+r.width/2,r.y+u*10,u*5,WHITE,true);if(hit(r))go(PLAY);continue;}
         const Cost&c=RECIPES[i];bool ok=g.wood>=c.wood&&g.stone>=c.stone&&g.hide>=c.hide&&(!c.needBench||bench);
-        plank(r,ok?1:.55f);text(c.name,r.x+r.width/2,r.y+u*1.5f,u*4.2f,WHITE,true);
-        text(TextFormat("дров %d, камня %d, шкур %d",c.wood,c.stone,c.hide),r.x+r.width/2,r.y+u*6.5f,u*2.8f,{220,232,240,255},true);
-        if(c.needBench)DrawCircleV({r.x+u*3,r.y+u*3},u,{255,214,140,255});
+        plank(r,ok?1:.5f);icon(ic[i],{r.x+u*12.5f,r.y+u*9},u*5.5f,ok?1:.5f);
+        text(c.name,r.x+u*12.5f,r.y+u*15.5f,u*3,WHITE,true);
+        const int need[3]={c.wood,c.stone,c.hide};float x=r.x+u*3;
+        for(int k=0;k<3;k++)if(need[k]){icon(res[k],{x,r.y+u*21},u*1.7f);text(TextFormat("%d",need[k]),x+u*2,r.y+u*19.3f,u*3.2f);x+=u*7.5f;}
+        if(c.needBench)icon(I_BENCH,{r.x+u*3.5f,r.y+u*4},u*2.2f);
         if(hit(r)&&g.craft(i)&&(i<=R_BED||i==R_REMOVE||i==R_CHEST||i==R_TRAP))go(PLAY);
       }
     }else if(state==SETTINGS){
@@ -219,14 +248,14 @@ int main(){
       Rectangle ok={sw/2-u*42,u*14,u*40,u*12},rs={sw/2+u*2,u*14,u*40,u*12};
       plank(ok,1,true);text("Готово",ok.x+ok.width/2,ok.y+u*3,u*5,WHITE,true);plank(rs,1);text("Сбросить",rs.x+rs.width/2,rs.y+u*3,u*5,WHITE,true);
       if(hit(ok)){save();go(SETTINGS);}
-      if(hit(rs)){Settings d;for(int i=0;i<7;i++){cfg.pos[i][0]=d.pos[i][0];cfg.pos[i][1]=d.pos[i][1];}}
+      if(hit(rs)){Settings d;for(int i=0;i<4;i++){cfg.pos[i][0]=d.pos[i][0];cfg.pos[i][1]=d.pos[i][1];}}
       if(!cnt)dragged=-1;
       else{
-        if(tapped&&stateT>.25f){for(int b=0;b<6;b++)if(CheckCollisionPointCircle(tap,btn[b],rad))dragged=b;if(CheckCollisionPointCircle(tap,home,u*16))dragged=6;}
-        if(dragged>=0){cfg.pos[dragged][0]=Clamp((dragged==6?pts[0].x:sw-pts[0].x)/u,8,sw/u/2);cfg.pos[dragged][1]=Clamp((sh-pts[0].y)/u,8,85);}
+        if(tapped&&stateT>.25f){for(int b=0;b<3;b++)if(CheckCollisionPointCircle(tap,btn[b],rad))dragged=b;if(CheckCollisionPointCircle(tap,home,u*16))dragged=3;}
+        if(dragged>=0){cfg.pos[dragged][0]=Clamp((dragged==3?pts[0].x:sw-pts[0].x)/u,8,sw/u/2);cfg.pos[dragged][1]=Clamp((sh-pts[0].y)/u,8,85);}
       }
       DrawRing(home,u*14,u*16,0,360,48,Fade(WHITE,.7f));
-      for(int b=0;b<6;b++)button(btn[b],rad,names[b],b,al,false);
+      for(int b=0;b<3;b++){const int li[3]={I_HAND,I_CRAFT,I_SLEEP};button(btn[b],b?rad:rad*1.3f,li[b],al,false);}
     }
     DrawRectangle(0,0,sw,sh,Fade(BLACK,fade));
     EndDrawing();

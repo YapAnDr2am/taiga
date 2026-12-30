@@ -24,7 +24,7 @@ struct Game {
   int map[W*H]={}; float px=20.5f,py=20.5f,a=0,hp=100,food=90,water=90,warm=100,stam=100,cd=0,swing=0,time=0,acc=0;
   int wood=0,stone=0,hide=0,berry=0,meat=0,balls=0,chop=0,aim=-1;
   bool spear=false,knife=false,axe=false,pick=false,coat=false,sleep=false,over=false,won=false;
-  int cooked=0,parts=0,notes=0,goal=0,box[5]={},hx=0,hy=0,sfx=0;bool rod=false,radio=false;float storm=0;unsigned char seen[W*H]={};
+  int tool=0,cooked=0,parts=0,notes=0,goal=0,box[5]={},hx=0,hy=0,sfx=0;bool rod=false,radio=false;float storm=0;unsigned char seen[W*H]={};
   std::vector<Fire> fires; std::vector<Animal> animals; std::vector<Ball> shots; const char* msg="Соберите дрова и камни, затем сделайте верстак.";
   static float cl(float v){return std::max(0.f,std::min(100.f,v));}
   static float smooth(float t){t=std::max(0.f,std::min(1.f,t));return t*t*(3-2*t);}
@@ -60,10 +60,14 @@ struct Game {
   }
   void target(int&x,int&y)const{
     x=(int)px;y=(int)py;
+    int own=get(x,y);
+    if((own==TREE||own==BUSH)&&(x+.5f-px)*cosf(a)+(y+.5f-py)*sinf(a)>0)return;
     for(float d=0.6f;d<=1.6f&&x==(int)px&&y==(int)py;d+=0.2f){x=(int)std::floor(px+cosf(a)*d);y=(int)std::floor(py+sinf(a)*d);}
   }
   bool freeAt(float x,float y)const{
-    for(float i:{-.2f,.2f})for(float j:{-.2f,.2f}){int cx=(int)std::floor(x+i),cy=(int)std::floor(y+j);if(!(open(cx,cy)||get(cx,cy)==DOOR)||animalAt(cx,cy)>=0)return false;}
+    for(float i:{-.2f,.2f})for(float j:{-.2f,.2f}){int cx=(int)std::floor(x+i),cy=(int)std::floor(y+j);int t=get(cx,cy);bool in=cx>=0&&cy>=0&&cx<W&&cy<H;
+      if(in&&t==TREE){if(std::hypot(x-cx-.5f,y-cy-.5f)<.3f&&std::hypot(x-cx-.5f,y-cy-.5f)<std::hypot(px-cx-.5f,py-cy-.5f))return false;continue;}
+      if(!(open(cx,cy)||t==DOOR||(in&&t==BUSH))||animalAt(cx,cy)>=0)return false;}
     return true;
   }
   void move(float fwd,float side,float dt){
@@ -90,6 +94,8 @@ struct Game {
       return;
     }
     if(cd>0)return;
+    if(act==USE&&tool==5)act=balls?THROW:MAKESNOW;
+    if(act==USE&&tool==6){action(EAT);cd=.8f;return;}
     if(act==MAKESNOW){cd=1.2f;balls=std::min(20,balls+3);sfx|=1<<0;warm=cl(warm-1.5f);msg="Слеплены снежки.";return;}
     if(act==THROW){
       if(!balls){msg="Сначала слепите снежки.";return;}
@@ -98,7 +104,7 @@ struct Game {
     if(stam<5){msg="Нет сил. Отдохните.";return;}
     cd=0.7f;swing=0.35f;stam=cl(stam-2);sfx|=1<<1;
     int x,y;target(x,y);int t=get(x,y),v=animalAt(x,y);bool in=x>=0&&y>=0&&x<W&&y<H;
-    if(v>=0){damage(v,spear?3:axe?2:1);return;}
+    if(v>=0){damage(v,tool==1?3:tool==2?2:1);return;}
     if(!in)return;
     int&m=map[y*W+x];
     if(t==CATCH){meat++;hide++;m=TRAP;sfx|=1<<3;msg="В ловушке заяц.";}
@@ -107,10 +113,10 @@ struct Game {
       static const char* N[4]={"«Радио в избушке цело, но без трёх деталей.»","«Ящики с деталями мы растеряли в метель.»","«Волки боятся огня. Не давайте ему гаснуть.»","«Если слышите это, спасатели придут на 14-е сутки.»"};
       msg=N[notes%4];notes++;m=GRASS;sfx|=1<<3;}
     else if(t==RADIO){if(radio)msg="Вас слышат. Держитесь до 14-х суток.";else if(parts>=3){radio=true;sfx|=1<<3;msg="Радио ожило! Спасатели придут на 14-е сутки.";}else msg="Не хватает деталей: нужно 3.";}
-    else if(t==WATER&&rod&&water>80){if(rand()%100<40){meat++;sfx|=1<<3;msg="Поймали рыбу!";}else msg="Не клюёт...";warm=cl(warm-1);}
-    else if(t==TREE){if(aim!=y*W+x){aim=y*W+x;chop=0;}if(++chop<(axe?2:5))msg="Рубите дерево...";else{aim=-1;wood+=axe?5:3;m=STUMP;msg="Дерево упало.";}}
+    else if(t==WATER&&tool==4){if(rand()%100<40){meat++;sfx|=1<<3;msg="Поймали рыбу!";}else msg="Не клюёт...";warm=cl(warm-1);}
+    else if(t==TREE){if(aim!=y*W+x){aim=y*W+x;chop=0;}if(++chop<(tool==2?2:5))msg="Рубите дерево...";else{aim=-1;wood+=tool==2?5:3;m=STUMP;msg="Дерево упало.";}}
     else if(t==PEBBLE){stone++;m=GRASS;msg="Подобран камень.";}
-    else if(t==ROCK){if(pick){stone+=3;m=GRASS;msg="Валун расколот: +3 камня.";}else msg="Нужна кирка.";}
+    else if(t==ROCK){if(tool==3){stone+=3;m=GRASS;msg="Валун расколот: +3 камня.";}else msg="Выберите кирку.";}
     else if(t==BUSH){berry+=2;m=GRASS;msg="+2 рябины";}
     else if(t==WATER){water=cl(water+30);warm=cl(warm-5);msg="Напились из проруби.";}
     else if(t==FIRE&&wood>0){wood--;for(auto&f:fires)if(f.x==x&&f.y==y)f.fuel+=60;msg="Подбросили дров.";}
@@ -215,7 +221,7 @@ struct Game {
   void update(float dt){
     if(over)return;
     cd=std::max(0.f,cd-dt);swing=std::max(0.f,swing-dt);
-    for(auto&v:animals){float k=std::min(1.f,dt*3);v.rx+=(v.x-v.rx)*k;v.ry+=(v.y-v.ry)*k;v.hurt=std::max(0.f,v.hurt-dt);}
+    for(auto&v:animals){float k=(v.kind==HARE?2.2f:1.15f)*dt;v.rx+=std::max(-k,std::min(k,v.x-v.rx));v.ry+=std::max(-k,std::min(k,v.y-v.ry));v.hurt=std::max(0.f,v.hurt-dt);}
     for(size_t i=0;i<shots.size();){
       Ball&b=shots[i];b.x+=b.vx*dt;b.y+=b.vy*dt;b.h+=b.vh*dt;b.vh-=5*dt;
       int hit=-1;for(size_t k=0;k<animals.size();k++)if(std::hypot(animals[k].rx+.5f-b.x,animals[k].ry+.5f-b.y)<0.5f&&b.h<1.3f)hit=(int)k;
